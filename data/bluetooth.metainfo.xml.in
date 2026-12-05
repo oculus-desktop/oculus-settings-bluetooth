@@ -9,26 +9,26 @@
   <icon type="stock">bluetooth</icon>
   <name>Bluetooth Settings</name>
   <summary>Configure Bluetooth Settings</summary>
+  <description>
+    <p>Based on upstream work by elementary, Inc.</p>
+  </description>
 
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/elementary/switchboard-plug-bluetooth/8.0.1/data/screenshot.png</image>
+      <image>https://raw.githubusercontent.com/oculus-desktop/oculus-settings-bluetooth/HEAD/data/screenshot.png</image>
     </screenshot>
   </screenshots>
 
   <content_rating type="oars-1.1" />
 
-  <url type="bugtracker">https://github.com/elementary/switchboard-plug-bluetooth/issues</url>
-  <url type="donation">https://elementary.io/get-involved#funding</url>
-  <url type="help">https://github.com/elementary/switchboard-plug-bluetooth/discussions</url>
-  <url type="homepage">https://elementary.io/</url>
-  <url type="translate">https://l10n.elementary.io/engage/switchboard/</url>
+  <url type="bugtracker">https://github.com/oculus-desktop/os-image/issues</url>
+  <url type="help">https://oculusdesktop.com/help</url>
+  <url type="homepage">https://oculusdesktop.com/</url>
 
-  <developer id="org.elementaryos">
-    <name>elementary, Inc.</name>
+  <developer id="com.oculusdesktop">
+    <name>Oculus Desktop Project</name>
   </developer>
-  <project_group>elementary</project_group>
-  <update_contact>contact_at_elementary.io</update_contact>
+  <project_group>Oculus Desktop</project_group>
 
   <releases>
     <release version="8.0.2" date="2025-07-21" urgency="medium">
@@ -39,9 +39,9 @@
         </ul>
       </description>
       <issues>
-        <issue url="https://github.com/elementary/switchboard-plug-bluetooth/issues/188">Devices are duplicated when there are multiple Bluetooth adapters</issue>
-        <issue url="https://github.com/elementary/switchboard-plug-bluetooth/issues/192">Incorrect "DISPLAY_PASSKEY" prompt used for bluetooth keyboard pairing</issue>
-        <issue url="https://github.com/elementary/switchboard-plug-bluetooth/issues/200">The buttons of the Bluetooth password confirmation window do not work</issue>
+        <issue>Devices are duplicated when there are multiple Bluetooth adapters</issue>
+        <issue>Incorrect "DISPLAY_PASSKEY" prompt used for bluetooth keyboard pairing</issue>
+        <issue>The buttons of the Bluetooth password confirmation window do not work</issue>
       </issues>
     </release>
 
@@ -63,8 +63,8 @@
         </ul>
       </description>
       <issues>
-        <issue url="https://github.com/elementary/switchboard-plug-bluetooth/issues/157">Bluetooth stopped working after quitting system settings</issue>
-        <issue url="https://github.com/elementary/switchboard-plug-bluetooth/issues/214">No padding left and right of settings icon</issue>
+        <issue>Bluetooth stopped working after quitting system settings</issue>
+        <issue>No padding left and right of settings icon</issue>
       </issues>
     </release>
 
