@@ -80,6 +80,7 @@ public class Bluetooth.DeviceRow : Gtk.ListBoxRow {
         state.valign = Gtk.Align.END;
 
         state_label = new Gtk.Label (null) {
+            ellipsize = END,
             xalign = 0
         };
         state_label.add_css_class (Granite.STYLE_CLASS_SMALL_LABEL);
@@ -169,6 +170,9 @@ public class Bluetooth.DeviceRow : Gtk.ListBoxRow {
                 settings_button.tooltip_text = _("Sound Settings");
                 break;
             case "input-gaming":
+                settings_button.uri = "settings://input/gamepad";
+                settings_button.tooltip_text = _("Game Controller Settings");
+                break;
             case "input-keyboard":
                 settings_button.uri = "settings://input/keyboard";
                 settings_button.tooltip_text = _("Keyboard Settings");
@@ -277,8 +281,47 @@ public class Bluetooth.DeviceRow : Gtk.ListBoxRow {
         }
     }
 
+    /* Game controllers sleep to save battery and never answer a connection started by the computer,
+     * so "Connect" often fails. Tell the person what actually works. */
+    private string status_text (Status status) {
+        if (device.icon == "input-gaming") {
+            switch (status) {
+                case Status.UNPAIRED:
+                    return _("Available. Hold its sync button to pair");
+                case Status.NOT_CONNECTED:
+                    return _("Press a button on it to connect");
+                case Status.UNABLE_TO_CONNECT:
+                    return _("Unable to pair. Hold its sync button");
+                case Status.UNABLE_TO_CONNECT_PAIRED:
+                    return _("Unable to connect. Press a button on it");
+                default:
+                    break;
+            }
+        }
+
+        return status.to_string ();
+    }
+
+    private string? status_tooltip (Status status) {
+        if (device.icon != "input-gaming") {
+            return state_label.label;
+        }
+
+        switch (status) {
+            case Status.UNPAIRED:
+            case Status.UNABLE_TO_CONNECT:
+                return _("Hold the small sync button on the controller until its lights sweep back and forth, then pair it.");
+            case Status.NOT_CONNECTED:
+            case Status.UNABLE_TO_CONNECT_PAIRED:
+                return _("Controllers connect to the computer, not the other way around. Press a button on the controller. If it still won't connect, make sure it isn't plugged in to another computer or connected to a game console.");
+            default:
+                return state_label.label;
+        }
+    }
+
     private void set_status (Status status) {
-        state_label.label = status.to_string ();
+        state_label.label = status_text (status);
+        state_label.tooltip_text = status_tooltip (status);
         state.visible = true;
 
         switch (status) {
