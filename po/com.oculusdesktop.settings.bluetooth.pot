@@ -1,14 +1,14 @@
 # SOME DESCRIPTIVE TITLE.
 # Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
-# This file is distributed under the same license as the io.elementary.settings.bluetooth package.
+# This file is distributed under the same license as the com.oculusdesktop.settings.bluetooth package.
 # FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
 #
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: io.elementary.settings.bluetooth\n"
+"Project-Id-Version: com.oculusdesktop.settings.bluetooth\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-09-03 02:50+0000\n"
+"POT-Creation-Date: 2026-12-06 19:35-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -96,7 +96,7 @@ msgstr ""
 msgid "Make sure the code displayed on “%s” matches the one below."
 msgstr ""
 
-#: src/PairDialog.vala:106 src/PairDialog.vala:118 src/DeviceRow.vala:286
+#: src/PairDialog.vala:106 src/PairDialog.vala:118 src/DeviceRow.vala:329
 msgid "Pair"
 msgstr ""
 
@@ -138,58 +138,91 @@ msgstr ""
 msgid "Not Connected"
 msgstr ""
 
-#: src/DeviceRow.vala:98
+#: src/DeviceRow.vala:99
 msgid "Speaker"
 msgstr ""
 
-#: src/DeviceRow.vala:101
+#: src/DeviceRow.vala:102
 msgid "Controller"
 msgstr ""
 
-#: src/DeviceRow.vala:104
+#: src/DeviceRow.vala:105
 msgid "Keyboard"
 msgstr ""
 
-#: src/DeviceRow.vala:107
+#: src/DeviceRow.vala:108
 msgid "Mouse"
 msgstr ""
 
-#: src/DeviceRow.vala:110
+#: src/DeviceRow.vala:111
 msgid "Tablet"
 msgstr ""
 
-#: src/DeviceRow.vala:113
+#: src/DeviceRow.vala:114
 msgid "Touchpad"
 msgstr ""
 
-#: src/DeviceRow.vala:116
+#: src/DeviceRow.vala:117
 msgid "Phone"
 msgstr ""
 
-#: src/DeviceRow.vala:141
+#: src/DeviceRow.vala:142
 msgid "Forget this device"
 msgstr ""
 
-#: src/DeviceRow.vala:169
+#: src/DeviceRow.vala:170
 msgid "Sound Settings"
 msgstr ""
 
 #: src/DeviceRow.vala:174
-msgid "Keyboard Settings"
+msgid "Game Controller Settings"
 msgstr ""
 
 #: src/DeviceRow.vala:178
-msgid "Mouse & Touchpad Settings"
+msgid "Keyboard Settings"
 msgstr ""
 
 #: src/DeviceRow.vala:182
+msgid "Mouse & Touchpad Settings"
+msgstr ""
+
+#: src/DeviceRow.vala:186
 msgid "Printer Settings"
 msgstr ""
 
-#: src/DeviceRow.vala:299
+#: src/DeviceRow.vala:290
+msgid "Available. Hold its sync button to pair"
+msgstr ""
+
+#: src/DeviceRow.vala:292
+msgid "Press a button on it to connect"
+msgstr ""
+
+#: src/DeviceRow.vala:294
+msgid "Unable to pair. Hold its sync button"
+msgstr ""
+
+#: src/DeviceRow.vala:296
+msgid "Unable to connect. Press a button on it"
+msgstr ""
+
+#: src/DeviceRow.vala:313
+msgid ""
+"Hold the small sync button on the controller until its lights sweep back and "
+"forth, then pair it."
+msgstr ""
+
+#: src/DeviceRow.vala:316
+msgid ""
+"Controllers connect to the computer, not the other way around. Press a "
+"button on the controller. If it still won't connect, make sure it isn't "
+"plugged in to another computer or connected to a game console."
+msgstr ""
+
+#: src/DeviceRow.vala:342
 msgid "Disconnect"
 msgstr ""
 
-#: src/DeviceRow.vala:323
+#: src/DeviceRow.vala:366
 msgid "Connect"
 msgstr ""
