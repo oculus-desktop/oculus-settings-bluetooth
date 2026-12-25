@@ -5,6 +5,9 @@
 
 /* The Bluetooth page against a stand-in BlueZ on a private bus that plays the system bus */
 
+[CCode (cname = "g_assert_cmpint", cheader_filename = "glib.h")]
+extern void assert_cmpint64 (int64 n1, CompareOperator cmp, int64 n2);
+
 const string DEVICE_IFACE = "org.bluez.Device1";
 const string ADAPTER_IFACE = "org.bluez.Adapter1";
 const string HCI = "/org/bluez/hci0";
@@ -139,7 +142,7 @@ delegate bool Condition ();
 void wait_for (Condition condition) {
     var deadline = get_monotonic_time () + 3 * TimeSpan.SECOND;
     while (!condition ()) {
-        assert (get_monotonic_time () < deadline);
+        assert_cmpint64 (get_monotonic_time (), CompareOperator.LT, deadline);
         MainContext.default ().iteration (false);
         Thread.usleep (2000);
     }
@@ -211,28 +214,32 @@ DBusConnection app_bus;
 void test_lists () {
     var manager = Bluetooth.Services.ObjectManager.get_default ();
     wait_for (() => manager.retrieve_finished && rows (view, 0).length == 2);
-    assert (plug.can_show && manager.get_name () == "My Computer");
+    assert_true (plug.can_show);
+    assert_cmpstr (manager.get_name (), CompareOperator.EQ, "My Computer");
 
     /* Paired devices apart from the rest, connected ones first */
     var paired = rows (view, 0);
-    assert (((Bluetooth.DeviceRow) paired[0]).device.name == "Headset");
-    assert (((Bluetooth.DeviceRow) paired[1]).device.name == "Controller");
-    assert (rows (view, 1).length == 1);
+    assert_cmpstr (((Bluetooth.DeviceRow) paired[0]).device.name, CompareOperator.EQ, "Headset");
+    assert_cmpstr (((Bluetooth.DeviceRow) paired[1]).device.name, CompareOperator.EQ, "Controller");
+    assert_cmpint (rows (view, 1).length, CompareOperator.EQ, 1);
 
     var headset = row_for (view, 0, "Headset");
-    assert (shows (headset, "Connected") && button (headset, "Disconnect") != null);
+    assert_true (shows (headset, "Connected"));
+    assert_nonnull (button (headset, "Disconnect"));
     var settings = (Gtk.LinkButton) all (headset, typeof (Gtk.LinkButton))[0];
-    assert (settings.visible && settings.uri == "settings://sound");
+    assert_true (settings.visible);
+    assert_cmpstr (settings.uri, CompareOperator.EQ, "settings://sound");
 
     var pad = row_for (view, 0, "Controller");
-    assert (shows (pad, "Press a button on it to connect") && button (pad, "Connect") != null);
-    assert (shows (row_for (view, 1, "Phone"), "Available"));
+    assert_true (shows (pad, "Press a button on it to connect"));
+    assert_nonnull (button (pad, "Connect"));
+    assert_true (shows (row_for (view, 1, "Phone"), "Available"));
 }
 
 void test_connect_and_forget () {
     var headset = row_for (view, 0, "Headset");
     button (headset, "Disconnect").clicked ();
-    assert (shows (headset, "Disconnecting…"));
+    assert_true (shows (headset, "Disconnecting…"));
     wait_for (() => called ("Disconnect " + HEADSET));
     change (HEADSET, DEVICE_IFACE, "Connected", false);
     wait_for (() => shows (headset, "Not Connected"));
@@ -245,13 +252,13 @@ void test_connect_and_forget () {
     failing.remove ("Connect");
 
     button (headset, "Forget this device").clicked ();
-    assert (called ("RemoveDevice " + HCI));
+    assert_true (called ("RemoveDevice " + HCI));
 }
 
 void test_pairing () {
     var phone = row_for (view, 1, "Phone");
     button (phone, "Pair").clicked ();
-    assert (shows (phone, "Pairing…"));
+    assert_true (shows (phone, "Pairing…"));
     wait_for (() => called ("Pair " + PHONE));
     change (PHONE, DEVICE_IFACE, "Paired", true);
     /* It moves to the paired list and is connected to straight away */
@@ -267,7 +274,7 @@ void test_devices_come_and_go () {
     emit ("/", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded",
           new Variant ("(o@a{sa{sv}})", path, interfaces_of (objects[path])));
     wait_for (() => rows (view, 1).length == 2);
-    assert (((Bluetooth.DeviceRow) rows (view, 1)[0]).device.name == "Mouse");
+    assert_cmpstr (((Bluetooth.DeviceRow) rows (view, 1)[0]).device.name, CompareOperator.EQ, "Mouse");
 
     mutex.lock ();
     objects.remove (path);
@@ -281,21 +288,21 @@ void test_adapter_state () {
     var manager = Bluetooth.Services.ObjectManager.get_default ();
     plug.shown ();
     wait_for (() => called ("StartDiscovery " + HCI) && called ("RegisterAgent /org/bluez"));
-    assert (called ("RequestDefaultAgent /org/bluez") || manager.is_powered);
+    assert_true (called ("RequestDefaultAgent /org/bluez") || manager.is_powered);
     wait_for (() => view.description.contains ("Now discoverable as \"My Computer\""));
 
     change (HCI, ADAPTER_IFACE, "Discovering", true);
     view.status_switch.active = false;
     wait_for (() => view.description == "Not discoverable while Bluetooth is powered off");
     wait_for (() => called ("StopDiscovery " + HCI));
-    assert (((ThemedIcon) view.icon).names[0] == "bluetooth-disabled");
+    assert_cmpstr (((ThemedIcon) view.icon).names[0], CompareOperator.EQ, "bluetooth-disabled");
     wait_for (() => !row_for (view, 0, "Headset").sensitive);
 
     view.status_switch.active = true;
     wait_for (() => manager.is_powered && row_for (view, 0, "Headset").sensitive);
 
     plug.hidden ();
-    assert (!manager.discoverable);
+    assert_false (manager.discoverable);
 }
 
 PairDialog? dialog () {
@@ -351,41 +358,44 @@ void test_agent () {
 
     ask ("RequestConfirmation", new Variant ("(@ou)", headset, 123456));
     var confirm = asked ();
-    assert (confirm.passkey == "123456" && shows (confirm, "123456") && confirm.secondary_text.contains ("Headset"));
+    assert_cmpstr (confirm.passkey, CompareOperator.EQ, "123456");
+    assert_true (shows (confirm, "123456"));
+    assert_true (confirm.secondary_text.contains ("Headset"));
     var responses = 0;
     confirm.response.connect (() => responses++);
     confirm.response (Gtk.ResponseType.ACCEPT);
     answered ();
-    assert (outcome == "");
+    assert_cmpstr (outcome, CompareOperator.EQ, "");
 
     /* An answered dialog no longer listens to its device, and goes away */
     change (HEADSET, DEVICE_IFACE, "Paired", true);
     settle ();
-    assert (responses == 1);
+    assert_cmpint (responses, CompareOperator.EQ, 1);
     var gone = WeakRef (confirm);
     confirm = null;
-    assert (gone.get () == null);
+    assert_null (gone.get ());
 
     ask ("RequestAuthorization", new Variant ("(@o)", headset));
     asked ().response (Gtk.ResponseType.CANCEL);
     answered ();
-    assert (outcome.contains ("org.bluez.Error.Rejected"));
+    assert_true (outcome.contains ("org.bluez.Error.Rejected"));
 
     /* BlueZ giving up takes the dialog away */
     ask ("DisplayPasskey", new Variant ("(@ouq)", headset, 42, 0));
-    assert (asked ().passkey == "42");
+    assert_cmpstr (asked ().passkey, CompareOperator.EQ, "42");
     bluez.call.begin (app_bus.unique_name, "/org/bluez/agent/elementary", "org.bluez.Agent1", "Cancel", null, null,
                       DBusCallFlags.NONE, -1, null);
     wait_for (() => dialog () == null);
     answered ();
-    assert (outcome.contains ("org.bluez.Error.Canceled"));
+    assert_true (outcome.contains ("org.bluez.Error.Canceled"));
 
     /* A code to type closes by itself once the other end has paired */
     ask ("DisplayPinCode", new Variant ("(@os)", phone, "0000"));
-    assert (shows (asked (), "0000"));
+    assert_true (shows (asked (), "0000"));
     change (PHONE, DEVICE_IFACE, "Paired", true);
     answered ();
-    assert (outcome == "" && dialog () == null);
+    assert_cmpstr (outcome, CompareOperator.EQ, "");
+    assert_null (dialog ());
 
     /* Giving up on a request that was already answered does nothing */
     bluez.call.begin (app_bus.unique_name, "/org/bluez/agent/elementary", "org.bluez.Agent1", "Cancel", null, null,
@@ -397,13 +407,13 @@ void test_agent () {
     add_object (stranger, DEVICE_IFACE, device ("Stranger", "phone", false, false));
     ask ("AuthorizeService", new Variant ("(os)", stranger, "audio"));
     answered ();
-    assert (outcome.contains ("org.bluez.Error.Rejected"));
+    assert_true (outcome.contains ("org.bluez.Error.Rejected"));
 
     ask ("AuthorizeService", new Variant ("(os)", PAD, "audio"));
     answered ();
-    assert (outcome == "");
+    assert_cmpstr (outcome, CompareOperator.EQ, "");
     mutex.lock ();
-    assert (objects[PAD][DEVICE_IFACE]["Trusted"].get_boolean ());
+    assert_true (objects[PAD][DEVICE_IFACE]["Trusted"].get_boolean ());
     mutex.unlock ();
 }
 
