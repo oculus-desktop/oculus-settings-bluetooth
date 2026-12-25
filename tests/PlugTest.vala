@@ -335,10 +335,16 @@ void answered () {
     wait_for (() => outcome != null);
 }
 
-/*
- * The test above showed the page, which registers the agent. Dialogs outlive their answer and speak again
- * if their device pairs afterwards, so only the PIN one is asked about a device that goes on to pair.
- */
+/* Runs whatever a change just sent sets off */
+void settle () {
+    var until = get_monotonic_time () + TimeSpan.SECOND / 5;
+    while (get_monotonic_time () < until) {
+        MainContext.default ().iteration (false);
+        Thread.usleep (2000);
+    }
+}
+
+/* The test above showed the page, which registers the agent */
 void test_agent () {
     var headset = new Variant.object_path (HEADSET);
     var phone = new Variant.object_path (PHONE);
@@ -346,9 +352,19 @@ void test_agent () {
     ask ("RequestConfirmation", new Variant ("(@ou)", headset, 123456));
     var confirm = asked ();
     assert (confirm.passkey == "123456" && shows (confirm, "123456") && confirm.secondary_text.contains ("Headset"));
+    var responses = 0;
+    confirm.response.connect (() => responses++);
     confirm.response (Gtk.ResponseType.ACCEPT);
     answered ();
     assert (outcome == "");
+
+    /* An answered dialog no longer listens to its device, and goes away */
+    change (HEADSET, DEVICE_IFACE, "Paired", true);
+    settle ();
+    assert (responses == 1);
+    var gone = WeakRef (confirm);
+    confirm = null;
+    assert (gone.get () == null);
 
     ask ("RequestAuthorization", new Variant ("(@o)", headset));
     asked ().response (Gtk.ResponseType.CANCEL);

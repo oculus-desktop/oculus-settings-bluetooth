@@ -28,6 +28,9 @@ public class PairDialog : Granite.MessageDialog {
     public string passkey { get; construct; }
     public bool cancelled { get; set; }
 
+    private DBusProxy? device_proxy;
+    private ulong device_changed_id;
+
     // Un-used default constructor
     private PairDialog () {
         Object (
@@ -87,7 +90,8 @@ public class PairDialog : Granite.MessageDialog {
             device_name = device.name ?? device.address;
 
             // Close when pins or passkeys are accepted for example
-            ((DBusProxy)device).g_properties_changed.connect ((changed, invalid) => {
+            device_proxy = (DBusProxy) device;
+            device_changed_id = device_proxy.g_properties_changed.connect ((changed, invalid) => {
                 var paired = changed.lookup_value ("Paired", new VariantType ("b"));
                 if (paired != null && device.paired) {
                     response (Gtk.ResponseType.ACCEPT);
@@ -127,6 +131,15 @@ public class PairDialog : Granite.MessageDialog {
             custom_bin.append (passkey_label);
         }
 
+        response.connect (stop_watching_device);
         modal = true;
+    }
+
+    // An answered dialog must not answer again. The handler also holds the dialog, which would never be freed
+    private void stop_watching_device () {
+        if (device_changed_id != 0) {
+            device_proxy.disconnect (device_changed_id);
+            device_changed_id = 0;
+        }
     }
 }

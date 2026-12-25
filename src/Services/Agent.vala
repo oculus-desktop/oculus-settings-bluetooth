@@ -137,7 +137,8 @@ public class Bluetooth.Services.Agent : Object {
         SourceFunc callback = check_pairing_response.callback;
         BluezError? error = null;
 
-        dialog.response.connect ((response) => {
+        ulong response_id = 0;
+        response_id = dialog.response.connect ((response) => {
             if (response != Gtk.ResponseType.ACCEPT || dialog.cancelled) {
                 if (dialog.cancelled) {
                     error = new BluezError.CANCELED ("Pairing cancelled");
@@ -147,6 +148,12 @@ public class Bluetooth.Services.Agent : Object {
             }
 
             Idle.add ((owned)callback);
+            // The handler holds the dialog, which destroying a window does not undo
+            dialog.disconnect (response_id);
+            if (pair_dialog == dialog) {
+                pair_dialog = null;
+            }
+
             dialog.destroy ();
         });
 
