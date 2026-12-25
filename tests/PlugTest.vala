@@ -377,6 +377,8 @@ void test_agent () {
     bluez.call.begin (app_bus.unique_name, "/org/bluez/agent/elementary", "org.bluez.Agent1", "Cancel", null, null,
                       DBusCallFlags.NONE, -1, null);
     wait_for (() => dialog () == null);
+    answered ();
+    assert (outcome.contains ("org.bluez.Error.Canceled"));
 
     /* A code to type closes by itself once the other end has paired */
     ask ("DisplayPinCode", new Variant ("(@os)", phone, "0000"));
@@ -384,6 +386,11 @@ void test_agent () {
     change (PHONE, DEVICE_IFACE, "Paired", true);
     answered ();
     assert (outcome == "" && dialog () == null);
+
+    /* Giving up on a request that was already answered does nothing */
+    bluez.call.begin (app_bus.unique_name, "/org/bluez/agent/elementary", "org.bluez.Agent1", "Cancel", null, null,
+                      DBusCallFlags.NONE, -1, null);
+    settle ();
 
     /* Services are only for paired devices, which become trusted */
     var stranger = HCI + "/stranger";

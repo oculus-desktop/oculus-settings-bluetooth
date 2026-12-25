@@ -129,7 +129,8 @@ public class Bluetooth.Services.Agent : Object {
     public void cancel () throws Error {
         if (pair_dialog != null) {
             pair_dialog.cancelled = true;
-            pair_dialog.destroy ();
+            // Destroying alone would leave BlueZ's request unanswered
+            pair_dialog.response (Gtk.ResponseType.DELETE_EVENT);
         }
     }
 
