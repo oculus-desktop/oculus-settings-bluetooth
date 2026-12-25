@@ -1,0 +1,455 @@
+/*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * SPDX-FileCopyrightText: 2026 Oculus Desktop Project
+ */
+
+/* The Bluetooth page against a stand-in BlueZ on a private bus that plays the system bus */
+
+const string DEVICE_IFACE = "org.bluez.Device1";
+const string ADAPTER_IFACE = "org.bluez.Adapter1";
+const string HCI = "/org/bluez/hci0";
+const string HEADSET = "/org/bluez/hci0/headset";
+const string PAD = "/org/bluez/hci0/pad";
+const string PHONE = "/org/bluez/hci0/phone";
+
+/* path -> interface -> properties; the filter runs on GDBus's thread */
+HashTable<string, HashTable<string, HashTable<string, Variant>>> objects;
+GenericArray<string> calls;
+HashTable<string, bool> failing;
+Mutex mutex;
+DBusConnection bluez;
+
+Variant properties_of (HashTable<string, Variant> properties) {
+    var dict = new VariantBuilder (VariantType.VARDICT);
+    properties.foreach ((name, value) => dict.add ("{sv}", name, value));
+    return dict.end ();
+}
+
+Variant interfaces_of (HashTable<string, HashTable<string, Variant>> interfaces) {
+    var dict = new VariantBuilder (new VariantType ("a{sa{sv}}"));
+    interfaces.foreach ((name, properties) => dict.add ("{s@a{sv}}", name, properties_of (properties)));
+    return dict.end ();
+}
+
+void emit (string path, string iface, string member, Variant parameters) {
+    try {
+        bluez.emit_signal (null, path, iface, member, parameters);
+    } catch (Error e) {
+        error ("%s", e.message);
+    }
+}
+
+/* Changes a property as BlueZ would, telling whoever watches */
+void change (string path, string iface, string name, Variant value) {
+    mutex.lock ();
+    objects[path][iface][name] = value;
+    mutex.unlock ();
+    var changed = new VariantBuilder (VariantType.VARDICT);
+    changed.add ("{sv}", name, value);
+    emit (path, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+          new Variant ("(s@a{sv}^as)", iface, changed.end (), new string[0]));
+}
+
+DBusMessage? answer (DBusConnection connection, owned DBusMessage message, bool incoming) {
+    if (!incoming || message.get_message_type () != DBusMessageType.METHOD_CALL) {
+        return message;
+    }
+
+    var member = message.get_member ();
+    var path = message.get_path ();
+    var body = message.get_body ();
+    var reply = new DBusMessage.method_reply (message);
+
+    if (member == "GetManagedObjects") {
+        var all = new VariantBuilder (new VariantType ("a{oa{sa{sv}}}"));
+        mutex.lock ();
+        objects.foreach ((object, interfaces) => all.add ("{o@a{sa{sv}}}", object, interfaces_of (interfaces)));
+        mutex.unlock ();
+        reply.set_body (new Variant.tuple ({ all.end () }));
+    } else if (member == "GetAll" || member == "Get") {
+        var iface = body.get_child_value (0).get_string ();
+        mutex.lock ();
+        var properties = objects.contains (path) ? objects[path][iface] : null;
+        if (member == "GetAll" && properties != null) {
+            reply.set_body (new Variant.tuple ({ properties_of (properties) }));
+        } else if (properties != null && properties.contains (body.get_child_value (1).get_string ())) {
+            reply.set_body (new Variant ("(v)", properties[body.get_child_value (1).get_string ()]));
+        } else {
+            reply = new DBusMessage.method_error_literal (message, "org.freedesktop.DBus.Error.InvalidArgs",
+                                                          "No such property");
+        }
+
+        mutex.unlock ();
+    } else if (member == "Set") {
+        var iface = body.get_child_value (0).get_string ();
+        change (path, iface, body.get_child_value (1).get_string (), body.get_child_value (2).get_variant ());
+    } else {
+        var call = "%s %s".printf (member, path);
+        mutex.lock ();
+        calls.add (call);
+        if (failing.contains (member)) {
+            reply = new DBusMessage.method_error_literal (message, "org.bluez.Error.Failed", "It did not work");
+        }
+
+        mutex.unlock ();
+    }
+
+    try {
+        connection.send_message (reply, DBusSendMessageFlags.NONE, null);
+    } catch (Error e) {
+        error ("%s", e.message);
+    }
+
+    return null;
+}
+
+void add_object (string path, string iface, HashTable<string, Variant> properties) {
+    var interfaces = new HashTable<string, HashTable<string, Variant>> (str_hash, str_equal);
+    interfaces[iface] = properties;
+    mutex.lock ();
+    objects[path] = interfaces;
+    mutex.unlock ();
+}
+
+HashTable<string, Variant> device (string name, string icon, bool paired, bool connected) {
+    var properties = new HashTable<string, Variant> (str_hash, str_equal);
+    properties["Name"] = name;
+    properties["Icon"] = icon;
+    properties["Address"] = "00:11:22:33:44:55";
+    properties["Adapter"] = new Variant.object_path (HCI);
+    properties["Paired"] = paired;
+    properties["Connected"] = connected;
+    properties["Trusted"] = false;
+    return properties;
+}
+
+bool called (string call) {
+    mutex.lock ();
+    var found = false;
+    foreach (unowned var made in calls.data) {
+        found = found || made == call;
+    }
+
+    mutex.unlock ();
+    return found;
+}
+
+delegate bool Condition ();
+
+void wait_for (Condition condition) {
+    var deadline = get_monotonic_time () + 3 * TimeSpan.SECOND;
+    while (!condition ()) {
+        assert (get_monotonic_time () < deadline);
+        MainContext.default ().iteration (false);
+        Thread.usleep (2000);
+    }
+}
+
+void collect (Gtk.Widget widget, Type type, GenericArray<Gtk.Widget> found) {
+    if (widget.get_type ().is_a (type)) {
+        found.add (widget);
+    }
+
+    for (var child = widget.get_first_child (); child != null; child = child.get_next_sibling ()) {
+        collect (child, type, found);
+    }
+}
+
+GenericArray<Gtk.Widget> all (Gtk.Widget root, Type type) {
+    var found = new GenericArray<Gtk.Widget> ();
+    collect (root, type, found);
+    return found;
+}
+
+bool shows (Gtk.Widget root, string text) {
+    var labels = all (root, typeof (Gtk.Label));
+    foreach (unowned var label in labels.data) {
+        if (((Gtk.Label) label).label == text) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Gtk.Button? button (Gtk.Widget root, string label_or_tooltip) {
+    var buttons = all (root, typeof (Gtk.Button));
+    foreach (unowned var widget in buttons.data) {
+        var candidate = (Gtk.Button) widget;
+        if (candidate.label == label_or_tooltip || candidate.tooltip_text == label_or_tooltip) {
+            return candidate;
+        }
+    }
+
+    return null;
+}
+
+/* The rows of the paired list (0) or the nearby one (1), in the order shown */
+GenericArray<Gtk.Widget> rows (Gtk.Widget view, int list) {
+    var lists = all (view, typeof (Gtk.ListBox));
+    var found = new GenericArray<Gtk.Widget> ();
+    collect (lists[list], typeof (Bluetooth.DeviceRow), found);
+    return found;
+}
+
+Bluetooth.DeviceRow row_for (Gtk.Widget view, int list, string name) {
+    var found = rows (view, list);
+    foreach (unowned var row in found.data) {
+        if (((Bluetooth.DeviceRow) row).device.name == name) {
+            return (Bluetooth.DeviceRow) row;
+        }
+    }
+
+    error ("No row for %s", name);
+}
+
+Bluetooth.Plug plug;
+Bluetooth.MainView view;
+/* The page's own connection to the system bus, held so that it stays the same one */
+DBusConnection app_bus;
+
+void test_lists () {
+    var manager = Bluetooth.Services.ObjectManager.get_default ();
+    wait_for (() => manager.retrieve_finished && rows (view, 0).length == 2);
+    assert (plug.can_show && manager.get_name () == "My Computer");
+
+    /* Paired devices apart from the rest, connected ones first */
+    var paired = rows (view, 0);
+    assert (((Bluetooth.DeviceRow) paired[0]).device.name == "Headset");
+    assert (((Bluetooth.DeviceRow) paired[1]).device.name == "Controller");
+    assert (rows (view, 1).length == 1);
+
+    var headset = row_for (view, 0, "Headset");
+    assert (shows (headset, "Connected") && button (headset, "Disconnect") != null);
+    var settings = (Gtk.LinkButton) all (headset, typeof (Gtk.LinkButton))[0];
+    assert (settings.visible && settings.uri == "settings://sound");
+
+    var pad = row_for (view, 0, "Controller");
+    assert (shows (pad, "Press a button on it to connect") && button (pad, "Connect") != null);
+    assert (shows (row_for (view, 1, "Phone"), "Available"));
+}
+
+void test_connect_and_forget () {
+    var headset = row_for (view, 0, "Headset");
+    button (headset, "Disconnect").clicked ();
+    assert (shows (headset, "Disconnecting…"));
+    wait_for (() => called ("Disconnect " + HEADSET));
+    change (HEADSET, DEVICE_IFACE, "Connected", false);
+    wait_for (() => shows (headset, "Not Connected"));
+
+    failing["Connect"] = true;
+    Test.expect_message ("com.oculusdesktop.settings.bluetooth", LogLevelFlags.LEVEL_CRITICAL, "*It did not work*");
+    button (headset, "Connect").clicked ();
+    wait_for (() => shows (headset, "Unable to Connect"));
+    Test.assert_expected_messages ();
+    failing.remove ("Connect");
+
+    button (headset, "Forget this device").clicked ();
+    assert (called ("RemoveDevice " + HCI));
+}
+
+void test_pairing () {
+    var phone = row_for (view, 1, "Phone");
+    button (phone, "Pair").clicked ();
+    assert (shows (phone, "Pairing…"));
+    wait_for (() => called ("Pair " + PHONE));
+    change (PHONE, DEVICE_IFACE, "Paired", true);
+    /* It moves to the paired list and is connected to straight away */
+    wait_for (() => rows (view, 1).length == 0 && rows (view, 0).length == 3 && called ("Connect " + PHONE));
+
+    change (PHONE, DEVICE_IFACE, "Paired", false);
+    wait_for (() => rows (view, 1).length == 1);
+}
+
+void test_devices_come_and_go () {
+    var path = HCI + "/mouse";
+    add_object (path, DEVICE_IFACE, device ("Mouse", "input-mouse", false, false));
+    emit ("/", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded",
+          new Variant ("(o@a{sa{sv}})", path, interfaces_of (objects[path])));
+    wait_for (() => rows (view, 1).length == 2);
+    assert (((Bluetooth.DeviceRow) rows (view, 1)[0]).device.name == "Mouse");
+
+    mutex.lock ();
+    objects.remove (path);
+    mutex.unlock ();
+    emit ("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved",
+          new Variant ("(o^as)", path, new string[] { DEVICE_IFACE }));
+    wait_for (() => rows (view, 1).length == 1);
+}
+
+void test_adapter_state () {
+    var manager = Bluetooth.Services.ObjectManager.get_default ();
+    plug.shown ();
+    wait_for (() => called ("StartDiscovery " + HCI) && called ("RegisterAgent /org/bluez"));
+    assert (called ("RequestDefaultAgent /org/bluez") || manager.is_powered);
+    wait_for (() => view.description.contains ("Now discoverable as \"My Computer\""));
+
+    change (HCI, ADAPTER_IFACE, "Discovering", true);
+    view.status_switch.active = false;
+    wait_for (() => view.description == "Not discoverable while Bluetooth is powered off");
+    wait_for (() => called ("StopDiscovery " + HCI));
+    assert (((ThemedIcon) view.icon).names[0] == "bluetooth-disabled");
+    wait_for (() => !row_for (view, 0, "Headset").sensitive);
+
+    view.status_switch.active = true;
+    wait_for (() => manager.is_powered && row_for (view, 0, "Headset").sensitive);
+
+    plug.hidden ();
+    assert (!manager.discoverable);
+}
+
+PairDialog? dialog () {
+    var windows = Gtk.Window.get_toplevels ();
+    for (uint i = 0; i < windows.get_n_items (); i++) {
+        var window = windows.get_item (i) as PairDialog;
+        if (window != null && window.visible) {
+            return window;
+        }
+    }
+
+    return null;
+}
+
+/* What BlueZ hears back from the agent the page registered: "" or the error */
+string? outcome;
+
+void ask (string method, Variant parameters) {
+    outcome = null;
+    bluez.call.begin (app_bus.unique_name, "/org/bluez/agent/elementary", "org.bluez.Agent1", method, parameters, null,
+                      DBusCallFlags.NONE, -1, null, (object, result) => {
+        try {
+            bluez.call.end (result);
+            outcome = "";
+        } catch (Error e) {
+            outcome = e.message;
+        }
+    });
+}
+
+PairDialog asked () {
+    wait_for (() => dialog () != null);
+    return dialog ();
+}
+
+void answered () {
+    wait_for (() => outcome != null);
+}
+
+/*
+ * The test above showed the page, which registers the agent. Dialogs outlive their answer and speak again
+ * if their device pairs afterwards, so only the PIN one is asked about a device that goes on to pair.
+ */
+void test_agent () {
+    var headset = new Variant.object_path (HEADSET);
+    var phone = new Variant.object_path (PHONE);
+
+    ask ("RequestConfirmation", new Variant ("(@ou)", headset, 123456));
+    var confirm = asked ();
+    assert (confirm.passkey == "123456" && shows (confirm, "123456") && confirm.secondary_text.contains ("Headset"));
+    confirm.response (Gtk.ResponseType.ACCEPT);
+    answered ();
+    assert (outcome == "");
+
+    ask ("RequestAuthorization", new Variant ("(@o)", headset));
+    asked ().response (Gtk.ResponseType.CANCEL);
+    answered ();
+    assert (outcome.contains ("org.bluez.Error.Rejected"));
+
+    /* BlueZ giving up takes the dialog away */
+    ask ("DisplayPasskey", new Variant ("(@ouq)", headset, 42, 0));
+    assert (asked ().passkey == "42");
+    bluez.call.begin (app_bus.unique_name, "/org/bluez/agent/elementary", "org.bluez.Agent1", "Cancel", null, null,
+                      DBusCallFlags.NONE, -1, null);
+    wait_for (() => dialog () == null);
+
+    /* A code to type closes by itself once the other end has paired */
+    ask ("DisplayPinCode", new Variant ("(@os)", phone, "0000"));
+    assert (shows (asked (), "0000"));
+    change (PHONE, DEVICE_IFACE, "Paired", true);
+    answered ();
+    assert (outcome == "" && dialog () == null);
+
+    /* Services are only for paired devices, which become trusted */
+    var stranger = HCI + "/stranger";
+    add_object (stranger, DEVICE_IFACE, device ("Stranger", "phone", false, false));
+    ask ("AuthorizeService", new Variant ("(os)", stranger, "audio"));
+    answered ();
+    assert (outcome.contains ("org.bluez.Error.Rejected"));
+
+    ask ("AuthorizeService", new Variant ("(os)", PAD, "audio"));
+    answered ();
+    assert (outcome == "");
+    mutex.lock ();
+    assert (objects[PAD][DEVICE_IFACE]["Trusted"].get_boolean ());
+    mutex.unlock ();
+}
+
+int main (string[] args) {
+    Test.init (ref args);
+    Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR | LogLevelFlags.LEVEL_CRITICAL);
+
+    Subprocess bus;
+    string address;
+    try {
+        bus = new Subprocess.newv ({ "dbus-daemon", "--session", "--nofork", "--print-address" },
+                                   SubprocessFlags.STDOUT_PIPE | SubprocessFlags.STDERR_SILENCE);
+        address = new DataInputStream (bus.get_stdout_pipe ()).read_line ();
+    } catch (Error e) {
+        return 77;
+    }
+
+    /* Before anything can reach for the real one */
+    Environment.set_variable ("DBUS_SYSTEM_BUS_ADDRESS", address, true);
+
+    objects = new HashTable<string, HashTable<string, HashTable<string, Variant>>> (str_hash, str_equal);
+    calls = new GenericArray<string> ();
+    failing = new HashTable<string, bool> (str_hash, str_equal);
+    add_object ("/org/bluez", "org.bluez.AgentManager1", new HashTable<string, Variant> (str_hash, str_equal));
+    var adapter = new HashTable<string, Variant> (str_hash, str_equal);
+    adapter["Name"] = "My Computer";
+    adapter["Powered"] = true;
+    adapter["Discoverable"] = false;
+    adapter["Discovering"] = false;
+    add_object (HCI, ADAPTER_IFACE, adapter);
+    add_object (HEADSET, DEVICE_IFACE, device ("Headset", "audio-headset", true, true));
+    add_object (PAD, DEVICE_IFACE, device ("Controller", "input-gaming", true, false));
+    add_object (PHONE, DEVICE_IFACE, device ("Phone", "phone", false, false));
+
+    try {
+        bluez = new DBusConnection.for_address_sync (address,
+            DBusConnectionFlags.AUTHENTICATION_CLIENT | DBusConnectionFlags.MESSAGE_BUS_CONNECTION);
+        bluez.add_filter (answer);
+        bluez.call_sync ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+                         new Variant ("(su)", "org.bluez", 0), null, DBusCallFlags.NONE, -1);
+    } catch (Error e) {
+        error ("%s", e.message);
+    }
+
+    if (!Gtk.init_check ()) {
+        bus.force_exit ();
+        return 77;
+    }
+
+    try {
+        app_bus = Bus.get_sync (BusType.SYSTEM);
+    } catch (Error e) {
+        error ("%s", e.message);
+    }
+
+    var application = new Application (null, ApplicationFlags.NON_UNIQUE);
+    plug = new Bluetooth.Plug ();
+    var window = new Gtk.Window () { child = plug.get_widget () };
+    view = (Bluetooth.MainView) all (window, typeof (Bluetooth.MainView))[0];
+    window.present ();
+
+    Test.add_func ("/bluetooth/lists", test_lists);
+    Test.add_func ("/bluetooth/connect-and-forget", test_connect_and_forget);
+    Test.add_func ("/bluetooth/pairing", test_pairing);
+    Test.add_func ("/bluetooth/devices-come-and-go", test_devices_come_and_go);
+    Test.add_func ("/bluetooth/adapter", test_adapter_state);
+    Test.add_func ("/bluetooth/agent", test_agent);
+    var status = Test.run ();
+    application = null;
+    bus.force_exit ();
+    return status;
+}
