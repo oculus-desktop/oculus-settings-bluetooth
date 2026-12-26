@@ -353,6 +353,21 @@ void test_devices_come_and_go () {
     wait_for (() => rows (view, 1).length == 1);
 }
 
+/* A row taken off a list is freed, so it no longer acts on what its device and the adapter report */
+void test_rows_are_freed () {
+    var row = row_for (view, 1, "Phone");
+    var freed = false;
+    row.weak_ref (() => freed = true);
+    row = null;
+
+    mutex.lock ();
+    objects.remove (PHONE);
+    mutex.unlock ();
+    emit ("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved",
+          new Variant ("(o^as)", PHONE, new string[] { DEVICE_IFACE }));
+    wait_for (() => rows (view, 1).length == 0 && freed);
+}
+
 void test_adapter_state () {
     var manager = Bluetooth.Services.ObjectManager.get_default ();
     plug.shown ();
@@ -580,6 +595,7 @@ int main (string[] args) {
     suite.add (new TestCase ("connect-and-forget", set_up, (fixture) => test_connect_and_forget (), tear_down));
     suite.add (new TestCase ("pairing", set_up, (fixture) => test_pairing (), tear_down));
     suite.add (new TestCase ("devices-come-and-go", set_up, (fixture) => test_devices_come_and_go (), tear_down));
+    suite.add (new TestCase ("rows-are-freed", set_up, (fixture) => test_rows_are_freed (), tear_down));
     suite.add (new TestCase ("adapter", set_up, (fixture) => test_adapter_state (), tear_down));
     suite.add (new TestCase ("agent", set_up, (fixture) => test_agent (), tear_down));
     suite.add (new TestCase ("agent-loses-the-bus", () => {}, (fixture) => test_agent_loses_the_bus (), () => {}));

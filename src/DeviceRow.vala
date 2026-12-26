@@ -56,9 +56,12 @@ public class Bluetooth.DeviceRow : Gtk.ListBoxRow {
         }
     }
 
+    private Services.Adapter adapter;
     private Gtk.Button connect_button;
     private Gtk.Button forget_button;
+    private Gtk.Image image;
     private Gtk.Image state;
+    private Gtk.Label label;
     private Gtk.Label state_label;
     private Gtk.LinkButton settings_button;
 
@@ -71,7 +74,7 @@ public class Bluetooth.DeviceRow : Gtk.ListBoxRow {
     }
 
     construct {
-        var image = new Gtk.Image.from_icon_name (device.icon ?? "bluetooth") {
+        image = new Gtk.Image.from_icon_name (device.icon ?? "bluetooth") {
             pixel_size = 32
         };
 
@@ -124,7 +127,7 @@ public class Bluetooth.DeviceRow : Gtk.ListBoxRow {
             }
         }
 
-        var label = new Gtk.Label (device_name);
+        label = new Gtk.Label (device_name);
         label.ellipsize = Pango.EllipsizeMode.END;
         label.hexpand = true;
         label.xalign = 0;
@@ -191,54 +194,61 @@ public class Bluetooth.DeviceRow : Gtk.ListBoxRow {
                 break;
         }
 
-        var adapter = Services.ObjectManager.get_default ().get_adapter_from_path (device.adapter);
+        adapter = Services.ObjectManager.get_default ().get_adapter_from_path (device.adapter);
 
         compute_status ();
         set_sensitive (adapter.powered);
 
-        ((DBusProxy)adapter).g_properties_changed.connect ((changed, invalid) => {
-            var powered = changed.lookup_value ("Powered", new VariantType ("b"));
-            if (powered != null) {
-                set_sensitive (adapter.powered);
-                this.changed ();
-            }
-        });
+        // Methods, not lambdas: the adapter and the device outlive the row, and a lambda would keep it alive with them
+        ((DBusProxy)adapter).g_properties_changed.connect (on_adapter_changed);
+        ((DBusProxy)device).g_properties_changed.connect (on_device_changed);
+        connect_button.clicked.connect (on_connect_clicked);
+        forget_button.clicked.connect (on_forget_clicked);
+    }
 
-        ((DBusProxy)device).g_properties_changed.connect ((changed, invalid) => {
-            var paired = changed.lookup_value ("Paired", new VariantType ("b"));
-            if (paired != null) {
-                compute_status ();
-                device.connect.begin (); // connect after paired
-                this.changed ();
-            }
+    private void on_adapter_changed (Variant changed_properties, string[] invalidated) {
+        var powered = changed_properties.lookup_value ("Powered", new VariantType ("b"));
+        if (powered != null) {
+            set_sensitive (adapter.powered);
+            changed ();
+        }
+    }
 
-            var connected = changed.lookup_value ("Connected", new VariantType ("b"));
-            if (connected != null) {
-                compute_status ();
-                this.changed ();
-            }
+    private void on_device_changed (Variant changed_properties, string[] invalidated) {
+        var paired = changed_properties.lookup_value ("Paired", new VariantType ("b"));
+        if (paired != null) {
+            compute_status ();
+            device.connect.begin (); // connect after paired
+            changed ();
+        }
 
-            var name = changed.lookup_value ("Name", new VariantType ("s"));
-            if (name != null) {
-                label.label = device.name;
-            }
+        var connected = changed_properties.lookup_value ("Connected", new VariantType ("b"));
+        if (connected != null) {
+            compute_status ();
+            changed ();
+        }
 
-            var icon = changed.lookup_value ("Icon", new VariantType ("s"));
-            if (icon != null) {
-                image.icon_name = device.icon ?? "bluetooth";
-            }
-        });
+        var name = changed_properties.lookup_value ("Name", new VariantType ("s"));
+        if (name != null) {
+            label.label = device.name;
+        }
 
-        connect_button.clicked.connect (() => on_activate.begin ());
+        var icon = changed_properties.lookup_value ("Icon", new VariantType ("s"));
+        if (icon != null) {
+            image.icon_name = device.icon ?? "bluetooth";
+        }
+    }
 
-        forget_button.clicked.connect (() => {
-            try {
-                adapter.remove_device (new ObjectPath (((DBusProxy) device).g_object_path));
-            } catch (Error e) {
-                debug ("Forget bluetooth device failed: %s", e.message);
-            }
-        });
+    private void on_connect_clicked () {
+        on_activate.begin ();
+    }
 
+    private void on_forget_clicked () {
+        try {
+            adapter.remove_device (new ObjectPath (((DBusProxy) device).g_object_path));
+        } catch (Error e) {
+            debug ("Forget bluetooth device failed: %s", e.message);
+        }
     }
 
     public async void on_activate () {
