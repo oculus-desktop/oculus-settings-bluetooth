@@ -208,8 +208,77 @@ Bluetooth.DeviceRow row_for (Gtk.Widget view, int list, string name) {
 
 Bluetooth.Plug plug;
 Bluetooth.MainView view;
+Gtk.Window window;
 /* The page's own connection to the system bus, held so that it stays the same one */
 DBusConnection app_bus;
+
+/* BlueZ as it was at first: its three devices anew, the adapter powered and neither seen nor looking */
+void reset_bluez () {
+    var manager = Bluetooth.Services.ObjectManager.get_default ();
+    wait_for (() => manager.retrieve_finished);
+
+    var devices = new GenericArray<string> ();
+    mutex.lock ();
+    objects.foreach ((path, interfaces) => {
+        if (interfaces.contains (DEVICE_IFACE)) {
+            devices.add (path);
+        }
+    });
+    foreach (unowned var path in devices.data) {
+        objects.remove (path);
+    }
+
+    mutex.unlock ();
+    foreach (unowned var path in devices.data) {
+        emit ("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved",
+              new Variant ("(o^as)", path, new string[] { DEVICE_IFACE }));
+    }
+
+    wait_for (() => manager.get_devices ().size == 0);
+
+    change (HCI, ADAPTER_IFACE, "Powered", true);
+    change (HCI, ADAPTER_IFACE, "Discoverable", false);
+    change (HCI, ADAPTER_IFACE, "Discovering", false);
+    add_object (HEADSET, DEVICE_IFACE, device ("Headset", "audio-headset", true, true));
+    add_object (PAD, DEVICE_IFACE, device ("Controller", "input-gaming", true, false));
+    add_object (PHONE, DEVICE_IFACE, device ("Phone", "phone", false, false));
+    foreach (unowned var path in new string[] { HEADSET, PAD, PHONE }) {
+        emit ("/", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded",
+              new Variant ("(o@a{sa{sv}})", path, interfaces_of (objects[path])));
+    }
+
+    wait_for (() => manager.get_devices ().size == 3 && manager.is_powered);
+}
+
+/* Each case gets the page anew */
+void set_up (void* fixture) {
+    reset_bluez ();
+    mutex.lock ();
+    calls.remove_range (0, calls.length);
+    failing.remove_all ();
+    mutex.unlock ();
+
+    plug = new Bluetooth.Plug ();
+    window = new Gtk.Window () { child = plug.get_widget () };
+    view = (Bluetooth.MainView) all (window, typeof (Bluetooth.MainView))[0];
+    window.present ();
+    wait_for (() => rows (view, 0).length == 2 && rows (view, 1).length == 1);
+}
+
+void tear_down (void* fixture) {
+    /* Leaving the page stops discovery and unregisters the agent */
+    plug.hidden ();
+    settle ();
+    var toplevels = Gtk.Window.list_toplevels ();
+    foreach (unowned var toplevel in toplevels) {
+        ((Gtk.Window) toplevel).destroy ();
+    }
+
+    view = null;
+    window = null;
+    plug = null;
+    settle ();
+}
 
 void test_lists () {
     var manager = Bluetooth.Services.ObjectManager.get_default ();
@@ -351,8 +420,11 @@ void settle () {
     }
 }
 
-/* The test above showed the page, which registers the agent */
 void test_agent () {
+    /* Showing the page registers the agent */
+    plug.shown ();
+    wait_for (() => called ("RegisterAgent /org/bluez"));
+
     var headset = new Variant.object_path (HEADSET);
     var phone = new Variant.object_path (PHONE);
 
@@ -421,18 +493,26 @@ int main (string[] args) {
     Test.init (ref args);
     Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR | LogLevelFlags.LEVEL_CRITICAL);
 
-    Subprocess bus;
-    string address;
-    try {
-        bus = new Subprocess.newv ({ "dbus-daemon", "--session", "--nofork", "--print-address" },
-                                   SubprocessFlags.STDOUT_PIPE | SubprocessFlags.STDERR_SILENCE);
-        address = new DataInputStream (bus.get_stdout_pipe ()).read_line ();
-    } catch (Error e) {
+    if (Environment.find_program_in_path ("dbus-daemon") == null) {
         return 77;
     }
 
-    /* Before anything can reach for the real one */
+    /* A bus of the test's own, up before anything can reach for the real ones. It forgets the display, so keep that */
+    var x11 = Environment.get_variable ("DISPLAY");
+    var wayland = Environment.get_variable ("WAYLAND_DISPLAY");
+    var bus = new TestDBus (TestDBusFlags.NONE);
+    bus.add_service_dir ("/usr/share/dbus-1/services"); // as any session bus has
+    bus.up ();
+    var address = bus.get_bus_address ();
+    /* It plays the system bus too */
     Environment.set_variable ("DBUS_SYSTEM_BUS_ADDRESS", address, true);
+    if (x11 != null) {
+        Environment.set_variable ("DISPLAY", x11, true);
+    }
+
+    if (wayland != null) {
+        Environment.set_variable ("WAYLAND_DISPLAY", wayland, true);
+    }
 
     objects = new HashTable<string, HashTable<string, HashTable<string, Variant>>> (str_hash, str_equal);
     calls = new GenericArray<string> ();
@@ -459,7 +539,7 @@ int main (string[] args) {
     }
 
     if (!Gtk.init_check ()) {
-        bus.force_exit ();
+        bus.stop ();
         return 77;
     }
 
@@ -470,19 +550,22 @@ int main (string[] args) {
     }
 
     var application = new Application (null, ApplicationFlags.NON_UNIQUE);
-    plug = new Bluetooth.Plug ();
-    var window = new Gtk.Window () { child = plug.get_widget () };
-    view = (Bluetooth.MainView) all (window, typeof (Bluetooth.MainView))[0];
-    window.present ();
 
-    Test.add_func ("/bluetooth/lists", test_lists);
-    Test.add_func ("/bluetooth/connect-and-forget", test_connect_and_forget);
-    Test.add_func ("/bluetooth/pairing", test_pairing);
-    Test.add_func ("/bluetooth/devices-come-and-go", test_devices_come_and_go);
-    Test.add_func ("/bluetooth/adapter", test_adapter_state);
-    Test.add_func ("/bluetooth/agent", test_agent);
+    var suite = new TestSuite ("bluetooth");
+    suite.add (new TestCase ("lists", set_up, (fixture) => test_lists (), tear_down));
+    suite.add (new TestCase ("connect-and-forget", set_up, (fixture) => test_connect_and_forget (), tear_down));
+    suite.add (new TestCase ("pairing", set_up, (fixture) => test_pairing (), tear_down));
+    suite.add (new TestCase ("devices-come-and-go", set_up, (fixture) => test_devices_come_and_go (), tear_down));
+    suite.add (new TestCase ("adapter", set_up, (fixture) => test_adapter_state (), tear_down));
+    suite.add (new TestCase ("agent", set_up, (fixture) => test_agent (), tear_down));
+    TestSuite.get_root ().add_suite ((owned) suite);
     var status = Test.run ();
     application = null;
-    bus.force_exit ();
+    /* The private bus goes away with the test: that must not end it first */
+    app_bus.exit_on_close = false;
+    bluez.exit_on_close = false;
+    /* The agent's name callbacks take no null connection, which is what losing the bus hands them */
+    Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR);
+    bus.stop ();
     return status;
 }
