@@ -489,6 +489,30 @@ void test_agent () {
     mutex.unlock ();
 }
 
+/* Losing the bus takes the agent's name with it. Runs last: the page's connection stays closed */
+void test_agent_loses_the_bus () {
+    var manager = Bluetooth.Services.ObjectManager.get_default ();
+    wait_for (() => manager.retrieve_finished);
+    mutex.lock ();
+    calls.remove_range (0, calls.length);
+    mutex.unlock ();
+    manager.register_agent.begin (null);
+    wait_for (() => called ("RegisterAgent /org/bluez"));
+
+    app_bus.exit_on_close = false;
+    try {
+        app_bus.close_sync ();
+    } catch (Error e) {
+        error ("%s", e.message);
+    }
+
+    settle ();
+}
+
+/* Kept for the whole process and only stopped: disposing of a TestDBus waits half a minute for the shared
+ * connections */
+TestDBus bus;
+
 int main (string[] args) {
     Test.init (ref args);
     Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR | LogLevelFlags.LEVEL_CRITICAL);
@@ -500,7 +524,7 @@ int main (string[] args) {
     /* A bus of the test's own, up before anything can reach for the real ones. It forgets the display, so keep that */
     var x11 = Environment.get_variable ("DISPLAY");
     var wayland = Environment.get_variable ("WAYLAND_DISPLAY");
-    var bus = new TestDBus (TestDBusFlags.NONE);
+    bus = new TestDBus (TestDBusFlags.NONE);
     bus.add_service_dir ("/usr/share/dbus-1/services"); // as any session bus has
     bus.up ();
     var address = bus.get_bus_address ();
@@ -558,14 +582,13 @@ int main (string[] args) {
     suite.add (new TestCase ("devices-come-and-go", set_up, (fixture) => test_devices_come_and_go (), tear_down));
     suite.add (new TestCase ("adapter", set_up, (fixture) => test_adapter_state (), tear_down));
     suite.add (new TestCase ("agent", set_up, (fixture) => test_agent (), tear_down));
+    suite.add (new TestCase ("agent-loses-the-bus", () => {}, (fixture) => test_agent_loses_the_bus (), () => {}));
     TestSuite.get_root ().add_suite ((owned) suite);
     var status = Test.run ();
     application = null;
     /* The private bus goes away with the test: that must not end it first */
     app_bus.exit_on_close = false;
     bluez.exit_on_close = false;
-    /* The agent's name callbacks take no null connection, which is what losing the bus hands them */
-    Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR);
     bus.stop ();
     return status;
 }

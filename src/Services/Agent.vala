@@ -41,9 +41,8 @@ public class Bluetooth.Services.Agent : Object {
                 } catch (Error e) {
                     critical (e.message);
                 }
-            },
-            (connection, name) => {},
-            (connection, name) => {}
+            }
+            // No callbacks for the name: losing the bus hands them a null connection, which they would not take
         );
     }
 
