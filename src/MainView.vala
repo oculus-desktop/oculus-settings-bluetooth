@@ -170,6 +170,15 @@ public class Bluetooth.MainView : Switchboard.SettingsPage {
     }
 
     private void on_device_changed (Variant changed, string[] invalidated) {
+        // Either can arrive after discovery, in one signal with anything else
+        var name = changed.lookup_value ("Name", new VariantType ("s"));
+        var icon = changed.lookup_value ("Icon", new VariantType ("s"));
+        if (name != null || icon != null) {
+            ((Gtk.FilterListModel) nearby_model.model).filter.changed (DIFFERENT);
+            nearby_model.sorter.changed (DIFFERENT);
+            paired_model.sorter.changed (DIFFERENT);
+        }
+
         var paired = changed.lookup_value ("Paired", new VariantType ("b"));
         if (paired != null) {
             var nearby_filter = ((Gtk.FilterListModel) nearby_model.model).filter;
@@ -188,12 +197,6 @@ public class Bluetooth.MainView : Switchboard.SettingsPage {
 
         var connected = changed.lookup_value ("Connected", new VariantType ("b"));
         if (connected != null) {
-            paired_model.sorter.changed (DIFFERENT);
-            return;
-        }
-
-        var name = changed.lookup_value ("Name", new VariantType ("s"));
-        if (name != null) {
             paired_model.sorter.changed (DIFFERENT);
         }
     }

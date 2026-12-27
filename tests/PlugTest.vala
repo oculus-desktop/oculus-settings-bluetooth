@@ -353,6 +353,41 @@ void test_devices_come_and_go () {
     wait_for (() => rows (view, 1).length == 1);
 }
 
+/* BlueZ can find a device before it knows what it is called; it is listed once it does */
+void test_named_after_discovery () {
+    var quiet = HCI + "/quiet";
+    var busy = HCI + "/busy";
+    foreach (unowned var path in new string[] { quiet, busy }) {
+        var properties = device ("", "", false, false);
+        properties.remove ("Name");
+        properties.remove ("Icon");
+        add_object (path, DEVICE_IFACE, properties);
+        emit ("/", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded",
+              new Variant ("(o@a{sa{sv}})", path, interfaces_of (objects[path])));
+    }
+
+    var manager = Bluetooth.Services.ObjectManager.get_default ();
+    wait_for (() => manager.get_devices ().size == 5);
+    assert_cmpint (rows (view, 1).length, CompareOperator.EQ, 1);
+
+    change (quiet, DEVICE_IFACE, "Name", "Speaker");
+    wait_for (() => rows (view, 1).length == 2);
+    assert_nonnull (row_for (view, 1, "Speaker"));
+
+    /* The name can come in one signal with other news */
+    var changed = new VariantBuilder (VariantType.VARDICT);
+    changed.add ("{sv}", "Connected", new Variant.boolean (false));
+    changed.add ("{sv}", "Name", new Variant.string ("Keyboard"));
+    mutex.lock ();
+    objects[busy][DEVICE_IFACE]["Name"] = "Keyboard";
+    mutex.unlock ();
+    emit (busy, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+          new Variant ("(s@a{sv}^as)", DEVICE_IFACE, changed.end (), new string[0]));
+    wait_for (() => rows (view, 1).length == 3);
+    /* In order of name */
+    assert_cmpstr (((Bluetooth.DeviceRow) rows (view, 1)[0]).device.name, CompareOperator.EQ, "Keyboard");
+}
+
 /* A row taken off a list is freed, so it no longer acts on what its device and the adapter report */
 void test_rows_are_freed () {
     var row = row_for (view, 1, "Phone");
@@ -595,6 +630,7 @@ int main (string[] args) {
     suite.add (new TestCase ("connect-and-forget", set_up, (fixture) => test_connect_and_forget (), tear_down));
     suite.add (new TestCase ("pairing", set_up, (fixture) => test_pairing (), tear_down));
     suite.add (new TestCase ("devices-come-and-go", set_up, (fixture) => test_devices_come_and_go (), tear_down));
+    suite.add (new TestCase ("named-after-discovery", set_up, (fixture) => test_named_after_discovery (), tear_down));
     suite.add (new TestCase ("rows-are-freed", set_up, (fixture) => test_rows_are_freed (), tear_down));
     suite.add (new TestCase ("adapter", set_up, (fixture) => test_adapter_state (), tear_down));
     suite.add (new TestCase ("agent", set_up, (fixture) => test_agent (), tear_down));
