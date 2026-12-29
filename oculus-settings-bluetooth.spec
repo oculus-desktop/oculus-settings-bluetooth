@@ -19,10 +19,10 @@ BuildRequires:  git
 BuildRequires:  pkgconfig(gio-2.0)
 BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(gobject-2.0)
-BuildRequires:  pkgconfig(granite-7)
+BuildRequires:  pkgconfig(granite-9)
 BuildRequires:  pkgconfig(gtk4)
 BuildRequires:  pkgconfig(libadwaita-1)
-BuildRequires:  pkgconfig(switchboard-3)
+BuildRequires:  pkgconfig(orbylissettings)
 Requires:       oculus-bluetooth-daemon
 
 BuildRequires:  dbus-daemon
@@ -54,7 +54,7 @@ xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- meson test -C %{_vpat
 
 %files -f com.oculusdesktop.settings.bluetooth.lang
 %license COPYING
-%{_libdir}/switchboard-3/
+%{_libdir}/orbylissettings/
 %{_metainfodir}/com.oculusdesktop.settings.bluetooth.metainfo.xml
 
 %changelog
